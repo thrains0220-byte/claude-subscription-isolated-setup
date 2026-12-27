@@ -1,0 +1,11 @@
+{
+  "sshTarget": "racknerd",
+  "localProxyPort": 18888,
+  "vpsProxyPort": 8888,
+  "wslDistro": "ClaudeOfficial",
+  "browserCdpPort": 19222,
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "timezone": "America/Los_Angeles",
+  "locale": "en-US",
+  "claudeDomain": "claude.ai"
+}

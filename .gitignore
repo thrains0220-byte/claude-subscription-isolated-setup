@@ -1,0 +1,8 @@
+config.json
+browser-profile/
+logs/
+state/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
