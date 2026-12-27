@@ -1,0 +1,30 @@
+# WireGuard 客户端全局隧道 + Fail-Closed Kill-Switch 配置模板（Linux / WSL2）
+# 注意：该模板会接管默认路由并添加 iptables/ip6tables 断线熔断规则。
+# 若仅想让 Claude Code 走固定出口而不影响宿主机其他流量，请优先使用 wireproxy.conf.example。
+# 请将所有 <PLACEHOLDER> 替换为实际值，并执行：chmod 600 /etc/wireguard/wg0.conf
+
+[Interface]
+PrivateKey = <WG_CLIENT_PRIVATE_KEY>
+Address = 10.66.66.2/32
+# 锁定 DNS（随隧道经 VPS 出站，避免使用本地路由器或 WSL 默认 10.255.255.254 泄露）
+DNS = 1.1.1.1
+# 可按需调整 MTU（部分云厂商或嵌套隧道环境推荐 1380~1420）
+MTU = 1420
+
+# ===== Kill-Switch（断线熔断，Fail-Closed）=====
+# 原理：仅放行：
+#   1) 经 WireGuard 网卡 (%i) 发出的流量
+#   2) 带有 WireGuard 自身 fwmark 的加密外层 UDP 包（否则隧道本身无法握手）
+#   3) 回环网卡 (lo) 与已建立连接
+# 其他所有直连 IPv4 流量一律 REJECT/DROP；非 lo 的 IPv6 出站全部 DROP（防止纯 IPv4 VPS 发生 IPv6 旁路泄露）。
+# 回滚安全：PreDown 会在执行 `wg-quick down wg0` 时清理对应规则并恢复常规网络。
+PostUp = iptables -I OUTPUT ! -o %i -m mark ! --mark $(wg show %i fwmark) -m addrtype ! --dst-type LOCAL -j REJECT --reject-with icmp-net-prohibited; ip6tables -I OUTPUT ! -o lo -j DROP
+PreDown = iptables -D OUTPUT ! -o %i -m mark ! --mark $(wg show %i fwmark) -m addrtype ! --dst-type LOCAL -j REJECT --reject-with icmp-net-prohibited || true; ip6tables -D OUTPUT ! -o lo -j DROP || true
+
+[Peer]
+PublicKey = <WG_SERVER_PUBLIC_KEY>
+PresharedKey = <WG_PRESHARED_KEY>
+# 示例格式：203.0.113.10:51820（务必填写你的固定 VPS 公网 IP 与端口）
+Endpoint = <VPS_PUBLIC_IP>:<WG_PORT>
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25

@@ -6,3 +6,11 @@ __pycache__/
 *.pyc
 *.log
 .DS_Store
+
+# User-generated VPN / Docker / isolation secrets (never commit!)
+.env
+*.key
+wg0.conf
+wg-client.conf
+wireproxy.conf
+gluetun-data/

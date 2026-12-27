@@ -1,9 +1,25 @@
-# Claude 官方订阅本机隔离沙箱方案（WSL2 + 独立 VPS 出口）
+# Claude 官方订阅本机隔离与固定出口方案指南
 
-> 一套借鉴 **Super-Cage / Claude Cage** 核心隔离思想、但**不依赖完整虚拟机与重型工作台**的轻量实现：
-> 让官方 Claude 订阅版 Claude Code 跑在你本机独享的 **WSL2 隔离沙箱**里，所有外网流量强制通过你自己的一台海外 VPS 出站，并做到 **内核级断网熔断（Fail-Closed）**。
+> 从 **WSL2 + 独立 VPS `tinyproxy` + SSH 隧道** 出发，扩展为覆盖 **WireGuard 固定出口、Tailscale Exit Node、Gluetun Docker Kill-Switch、跨平台 `CLAUDE_CONFIG_DIR` / DevContainer 隔离，以及官方 API / 云平台合规路线** 的开源参考仓库。
 >
-> ⚠️ **免责声明**：本项目仅用于减少配置串号、网络出口漂移、DNS/时区泄露等环境风险，**不能保证账号不被封禁，也不提供绕过实名认证（KYC）或伪造证件的任何方法**。请在遵守 Anthropic 服务条款及当地法律法规的前提下自行评估使用。作者与 Anthropic 无任何隶属关系。
+> ⚠️ **合规边界与免责声明**：本项目仅用于**稳定开发网络出口、隔离多套环境配置与防止凭据串号/DNS 泄露**。固定出口与沙箱隔离**不能保证消费级账号不被封禁，也不等同于绕过 Anthropic 官方地区政策或实名认证（KYC）**。本项目**严禁**并拒绝收录任何伪造证件、绕过 Persona KYC、共享/倒卖账号或违反服务条款的 OAuth Token 第三方中转方法。请在遵守 Anthropic 服务条款及当地法律法规的前提下自行评估使用。作者与 Anthropic 无任何隶属关系。
+
+---
+
+## 多方案快速选型导航
+
+不知道选哪条路？先看一眼下表（完整评分与 30 秒决策树见 [`docs/solution-comparison-matrix.md`](docs/solution-comparison-matrix.md)）：
+
+| 方案 | 核心机制 | 断线熔断（Kill-Switch） | 适合场景 | 入口文档 |
+| --- | --- | --- | --- | --- |
+| **方案 A（主线）** | WSL2 + 海外 VPS `tinyproxy` + SSH 隧道 | ★★★★★ 内核 `iptables DROP` | Windows 主力机、有 Clash TUN 怕冲突、要求硬熔断 | [下文快速部署](#快速部署方案-a) |
+| **方案 B** | 自建 WireGuard（`wireproxy` 用户态 HTTP 代理 / `wg-quick` 全隧道） | ★★★☆☆（`wireproxy`）/ ★★★★★（全隧道） | macOS / Linux / 专用 VM，想要标准低延迟 WireGuard | [`templates/wireguard/`](templates/wireguard/README.md) |
+| **方案 C** | Tailscale Exit Node（用户态代理 / 全局，兼容 Headscale） | ★★★☆☆（用户态）/ ★★★★☆（全局） | 多设备共用固定出口、不想开放额外业务端口 | [`templates/tailscale/`](templates/tailscale/README.md) |
+| **方案 D** | Gluetun Docker VPN Kill-Switch（HTTP 代理 / 共享网络栈容器） | ★★★★★ 容器防火墙 + 命名空间隔离 | 熟悉 Docker、想要开箱即用断线熔断与全容器隔离 | [`templates/gluetun/`](templates/gluetun/README.md) |
+| **方案 E** | 跨平台轻量启动器 `claude-isolated.sh` + DevContainer 模板 | 应用层预检 Fail-Closed | 配合上述任意 HTTP 代理或隔离 VS Code 开发容器 | [`templates/isolated-env/`](templates/isolated-env/README.md) |
+| **方案 F（合规零封号）** | Anthropic API / AWS Bedrock / GCP Vertex AI / Microsoft Foundry | 无需（企业云按量计费） | 不想再折腾消费级订阅风控与 KYC，追求长期稳定 | [`docs/ecosystem-and-official-alternatives.md`](docs/ecosystem-and-official-alternatives.md) |
+
+> **关键协议提醒**：Claude Code 官方仅支持 HTTP/HTTPS 代理变量（`HTTPS_PROXY` / `https_proxy`），**不原生支持 SOCKS5**。以上所有模板均已默认启用 HTTP 代理端口。
 
 ---
 
@@ -13,11 +29,11 @@
 
 1. **1GB 内存的小 VPS 跑不动 Claude Code 工作台**
    - 实测 1GB（961MB 可用内存）的 RackNerd VPS：光是 Orca 远程守护进程（Node）就吃了 270MB+，再加一个 Claude Code 进程（200–350MB），内存立刻见底，1GB Swap 被占用近半，只有 1 核 CPU 的机器一写 Swap 就卡死。
-   - **正确姿势**：把重负载的 Claude Code 放在本机（32GB 内存原生速度），让 VPS **只做轻量流量出口**（`tinyproxy` 只占约 **1.2MB** 内存）。
+   - **正确姿势**：把重负载的 Claude Code 放在本机（32GB 内存原生速度），让 VPS **只做轻量流量出口**（`tinyproxy` 只占约 **1.2MB** 内存，或跑轻量 WireGuard/Tailscale Exit Node）。
 2. **Windows 防火墙在三种网络配置下被关闭时，规则完全不生效**
    - 实测某 Windows 11 主机上 `Get-NetFirewallProfile` 显示 Domain/Private/Public 的 `Enabled` 全为 `0`，虽然防火墙服务在跑、规则显示 `Enabled=True`，但**建阻断规则后直连测试照样通**。
    - 本机还开着 **Clash TUN 模式（fake-IP 198.18.x.x）**时，基于进程路径+目标 IP 的防火墙规则更加不可靠。
-   - **正确姿势**：把熔断规则做在 Linux 内核的 `iptables OUTPUT` 链里——**默认策略 `DROP`**，普通用户无 `sudo` 权限，就算 AI 被提示词注入想改防火墙也没有权限。
+   - **正确姿势**：把熔断规则做在 Linux 内核的 `iptables OUTPUT` 链里（或 Gluetun 容器防火墙里）——**默认策略 `DROP`**，普通用户无 `sudo` 权限，就算 AI 被提示词注入想改防火墙也没有权限。
 3. **WSL2 的三个隐蔽陷阱**
    - **关闭最后一个终端窗口，WSL 会把整个发行版连同里面的后台 SSH 隧道一起停掉** → 需要在 Windows 侧跑一个守护进程维持 `wsl ... sleep infinity` 保活会话。
    - **WSL 默认 DNS 地址 `10.255.255.254` 挂在回环网卡 `lo` 上**：如果 `iptables` 为了通隧道放行 `-o lo -j ACCEPT`，DNS 查询也会顺着 `lo` 泄露出去！必须关闭 `generateResolvConf` 并把 `/etc/resolv.conf` 指到 `127.0.0.1`（无监听）。
@@ -33,9 +49,9 @@
 
 ---
 
-## 架构
+## 架构（方案 A：WSL2 + 独立 VPS 出口）
 
-```
+```text
 ┌───────────────────────── 本机 Windows ─────────────────────────┐
 │                                                                │
 │  ┌──────────────────── WSL2 沙箱 (Ubuntu Base) ───────────────┐ │
@@ -70,7 +86,7 @@
 
 ---
 
-## 快速部署
+## 快速部署（方案 A）
 
 ### 前置条件
 - Windows 10/11，已安装 **WSL2**（`wsl --install`），Git，Python 3.10+（用于运行守护脚本）。
@@ -142,24 +158,55 @@ curl -s --max-time 15 -x http://127.0.0.1:18889 https://api.ipify.org; echo
 iptables -L
 ```
 
+---
+
 ## 仓库目录结构
-```
+
+```text
 scripts/
-  setup-wsl.py                     # Windows 一键部署 WSL 沙箱脚本
+  setup-wsl.py                          # Windows 一键部署 WSL 沙箱脚本
   linux/
-    setup-vps.sh                   # VPS tinyproxy 加固部署
-    guard.sh                       # iptables 硬熔断与隧道拉起（幂等+非阻塞锁）
-    tunnel-daemon.sh               # 沙箱内 root SSH 隧道守护循环
-    claude-wrapper.sh              # 普通用户启动包装（代理/时区/清理第三方变量）
+    setup-vps.sh                        # VPS tinyproxy 加固部署
+    guard.sh                            # iptables 硬熔断与隧道拉起（幂等+非阻塞锁）
+    tunnel-daemon.sh                    # 沙箱内 root SSH 隧道守护循环
+    claude-wrapper.sh                   # 普通用户启动包装（代理/时区/清理第三方变量）
   windows/
-    config.example.json            # 守护脚本参数示例
-    tunnel-supervisor.pyw          # Windows 隧道 + WSL 保活守护
-    oauth-browser.pyw              # 专用 OAuth 浏览器启动与 CDP 时区锁定
-    cdp-overrides.py               # 纯标准库 WebSocket CDP 客户端
+    config.example.json                 # 守护脚本参数示例
+    tunnel-supervisor.pyw               # Windows 隧道 + WSL 保活守护
+    oauth-browser.pyw                   # 专用 OAuth 浏览器启动与 CDP 时区锁定
+    cdp-overrides.py                    # 纯标准库 WebSocket CDP 客户端
+templates/
+  wireguard/
+    README.md                           # 方案 B：WireGuard 服务端/客户端与 wireproxy 部署指南
+    setup-wg-server.sh                  # Ubuntu/Debian VPS 单用户 WireGuard 部署脚本
+    wg0-server.conf.example             # WireGuard 服务端参数化配置模板
+    wg0-client-killswitch.conf.example  # 全隧道 + fwmark Kill-Switch 客户端模板
+    wireproxy.conf.example              # windtf/wireproxy 用户态 HTTP 代理模板
+  tailscale/
+    README.md                           # 方案 C：Tailscale Exit Node 与 Headscale 部署指南
+    setup-exit-node.sh                  # VPS 开启 Exit Node 脚本
+    claude-tailscale-proxy.sh           # 用户态 HTTP 代理 + Fail-Closed 启动脚本
+  gluetun/
+    README.md                           # 方案 D：Gluetun Docker VPN Kill-Switch 指南
+    docker-compose.yml                  # Gluetun + 可选共享网络栈 claude-sandbox 编排
+    .env.example                        # 参数化环境变量模板
+  isolated-env/
+    README.md                           # 方案 E：轻量隔离与 DevContainer 说明
+    claude-isolated.sh                  # 跨平台多模式启动器（订阅/API/Bedrock/Vertex/Foundry）
+    devcontainer.example.json           # 严格 JSON 的 DevContainer 隔离配置模板
 docs/
-  registration-and-payment-notes.md # 2026-12 官方订阅注册/支付/KYC/退款避坑笔记
-LICENSE                            # MIT
+  solution-comparison-matrix.md         # 六大方案对比选型矩阵 + 商业 VPN/VPS/住宅 IP 深度对比
+  ecosystem-and-official-alternatives.md # 经核实开源生态清单 + 官方 API/云端零封号替代路线
+  registration-and-payment-notes.md     # 2026-12 官方订阅注册/支付/KYC/退款避坑笔记
+.gitignore                              # 已忽略 config.json、.env、*.key、wg0.conf 等敏感文件
+LICENSE                                 # MIT
 ```
+
+---
+
+## 隐私与安全提醒
+- 提交或分享配置前，务必确认 `.env`、`config.json`、`wg0.conf`、`wireproxy.conf`、`*.key` 与 `gluetun-data/` 未被纳入版本控制（本仓库 `.gitignore` 已默认忽略）。
+- 固定出口与环境隔离属于合理开发运维实践；请勿尝试任何伪造证件、绕过 Persona KYC、共享/倒卖账号或违反服务条款的凭证中转行为。
 
 ## 许可
 MIT License。本项目与 Anthropic 无关，Claude 是 Anthropic 的注册商标。

@@ -1,0 +1,43 @@
+# windtf/wireproxy 用户态 WireGuard 客户端配置模板（推荐桌面端使用）
+# 项目地址：https://github.com/windtf/wireproxy
+#
+# 优势：
+#   - 无需 root / 无需创建 TUN 网卡 / 不改动宿主机默认路由与防火墙
+#   - 仅将需要固定出口的程序（Claude Code / 专用 OAuth 浏览器）指向本地 HTTP 代理
+#
+# 关键说明：
+#   - Claude Code 仅读取 HTTP/HTTPS 代理（HTTPS_PROXY / https_proxy），不原生支持 SOCKS5！
+#   - 因此必须启用下面的 [http] 段（而不是只开 [Socks5]）。
+#   - 若你已有标准 wg0.conf，也可以删掉下面的 [Interface]/[Peer]，改用一行：
+#     WGConfig = /path/to/wg0.conf
+#
+# 请将所有 <PLACEHOLDER> 替换为实际值，并保存为 wireproxy.conf（chmod 600）。
+
+[Interface]
+Address = 10.66.66.2/32
+PrivateKey = <WG_CLIENT_PRIVATE_KEY>
+DNS = 1.1.1.1
+# MTU = 1420
+
+# 可选：健康检查目标（配合 `wireproxy -c wireproxy.conf -i 127.0.0.1:9080` 暴露 /readyz）
+CheckAlive = 1.1.1.1
+CheckAliveInterval = 5
+
+[Peer]
+PublicKey = <WG_SERVER_PUBLIC_KEY>
+PresharedKey = <WG_PRESHARED_KEY>
+# 示例格式：203.0.113.10:51820
+Endpoint = <VPS_PUBLIC_IP>:<WG_PORT>
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25
+
+# 必须启用 [http] 供 Claude Code (HTTPS_PROXY=http://127.0.0.1:18889) 使用
+[http]
+BindAddress = 127.0.0.1:18889
+# 如需在可信局域网内共享或加一层本机认证，可取消注释：
+# Username = <PROXY_USER>
+# Password = <PROXY_PASSWORD>
+
+# 可选：若浏览器或 curl 需要 SOCKS5，可同时开启
+# [Socks5]
+# BindAddress = 127.0.0.1:18890

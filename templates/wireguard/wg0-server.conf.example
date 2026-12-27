@@ -1,0 +1,25 @@
+# WireGuard 服务端参数化配置模板（部署在海外 VPS 的 /etc/wireguard/wg0.conf）
+# 请将所有 <PLACEHOLDER> 替换为实际生成的值；切勿将填好的真实配置文件提交到 Git。
+# 文件权限必须设为：chmod 600 /etc/wireguard/wg0.conf
+
+[Interface]
+Address = 10.66.66.1/24
+ListenPort = <WG_PORT>
+PrivateKey = <WG_SERVER_PRIVATE_KEY>
+
+# 启用 IPv4 NAT 转发；将 <WAN_INTERFACE> 替换为 VPS 公网网卡名（如 eth0 / ens3）
+# 可用命令查看：ip -o -4 route show to default | awk '{print $5}'
+PostUp = iptables -t nat -A POSTROUTING -s 10.66.66.0/24 -o <WAN_INTERFACE> -j MASQUERADE; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -m state --state RELATED,ESTABLISHED -j ACCEPT
+PostDown = iptables -t nat -D POSTROUTING -s 10.66.66.0/24 -o <WAN_INTERFACE> -j MASQUERADE; iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# 可选：若你的 VPS 具备独立公网 IPv6 且希望转发 IPv6，可取消注释并调整地址段
+# Address = 10.66.66.1/24, fd42:42:42::1/64
+# PostUp = ip6tables -t nat -A POSTROUTING -s fd42:42:42::/64 -o <WAN_INTERFACE> -j MASQUERADE; ip6tables -A FORWARD -i %i -j ACCEPT; ip6tables -A FORWARD -o %i -m state --state RELATED,ESTABLISHED -j ACCEPT
+# PostDown = ip6tables -t nat -D POSTROUTING -s fd42:42:42::/64 -o <WAN_INTERFACE> -j MASQUERADE; ip6tables -D FORWARD -i %i -j ACCEPT; ip6tables -D FORWARD -o %i -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+[Peer]
+# 客户端公钥（与客户端私钥配对）
+PublicKey = <WG_CLIENT_PUBLIC_KEY>
+# 可选但推荐：预共享密钥（wg genpsk 生成）
+PresharedKey = <WG_PRESHARED_KEY>
+AllowedIPs = 10.66.66.2/32

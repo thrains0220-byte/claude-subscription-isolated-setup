@@ -59,7 +59,7 @@ def main():
         print(f"Distro {args.distro} already exists; continuing configuration.")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    here_linux = os.path.join(os.path.dirname(script_dir), "linux")
+    here_linux = os.path.join(script_dir, "linux")
     guard_content = open(os.path.join(here_linux, "guard.sh"), encoding="utf-8").read().replace(
         'VPS_IP="${VPS_IP:-198.51.100.10}"', f'VPS_IP="{args.vps_ip}"'
     )

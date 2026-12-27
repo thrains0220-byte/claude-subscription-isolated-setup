@@ -1,0 +1,40 @@
+{
+  "name": "Claude Code Isolated DevContainer Template",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW",
+    "--add-host=host.docker.internal:host-gateway"
+  ],
+  "mounts": [
+    "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
+    "source=claude-code-bashhistory-${devcontainerId},target=/commandhistory,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "TZ": "America/Los_Angeles",
+    "LANG": "en_US.UTF-8",
+    "HTTPS_PROXY": "http://host.docker.internal:<LOCAL_PROXY_PORT>",
+    "HTTP_PROXY": "http://host.docker.internal:<LOCAL_PROXY_PORT>",
+    "https_proxy": "http://host.docker.internal:<LOCAL_PROXY_PORT>",
+    "http_proxy": "http://host.docker.internal:<LOCAL_PROXY_PORT>",
+    "NO_PROXY": "localhost,127.0.0.1,::1,host.docker.internal",
+    "no_proxy": "localhost,127.0.0.1,::1,host.docker.internal",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1"
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "npm install -g @anthropic-ai/claude-code",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}
